@@ -1,0 +1,67 @@
+name: Build stretched Angry Birds Space HD APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'input.apk'
+      - '.github/workflows/build-stretched-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check input APK
+        run: test -f input.apk
+
+      - name: Configure Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build tools
+        run: sdkmanager "build-tools;35.0.0"
+
+      - name: Patch app-specific display option
+        run: |
+          python3 - <<'PY'
+          import zipfile, tempfile, os
+          src = "input.apk"
+          dst = "Angry-Birds-Space-HD-stretched-unsigned.apk"
+          target = "assets/touchHLE_default_options.txt"
+          app_id = "com.rovio.AngryBirdsSpaceHD"
+          flags = "--landscape-left --landscape-uiscreen-bounds --present-rotate=0 --rotation-fix --manual-ui-rotation --device-family=iphone-3gs --no-preserve-aspect-ratio"
+          with zipfile.ZipFile(src, "r") as zin:
+              names = zin.namelist()
+              if target not in names:
+                  raise SystemExit(f"Missing {target}")
+              original = zin.read(target).decode("utf-8")
+              lines = [line for line in original.splitlines() if not line.startswith(app_id + ":")]
+              lines.append(f"{app_id}: {flags}")
+              with zipfile.ZipFile(dst, "w") as zout:
+                  for item in zin.infolist():
+                      data = zin.read(item.filename)
+                      if item.filename == target:
+                          data = ("\n".join(lines) + "\n").encode("utf-8")
+                      zout.writestr(item, data)
+          print("Patched only the Angry Birds Space HD per-app options.")
+          PY
+
+      - name: Align APK
+        run: $ANDROID_HOME/build-tools/35.0.0/zipalign -f -p 4 Angry-Birds-Space-HD-stretched-unsigned.apk Angry-Birds-Space-HD-stretched-aligned.apk
+
+      - name: Sign APK
+        run: |
+          keytool -genkeypair -v -keystore debug-signing.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          $ANDROID_HOME/build-tools/35.0.0/apksigner sign --ks debug-signing.jks --ks-pass pass:android --key-pass pass:android --out Angry-Birds-Space-HD-stretched.apk Angry-Birds-Space-HD-stretched-aligned.apk
+          $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose Angry-Birds-Space-HD-stretched.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Angry-Birds-Space-HD-stretched
+          path: Angry-Birds-Space-HD-stretched.apk
+          if-no-files-found: error
