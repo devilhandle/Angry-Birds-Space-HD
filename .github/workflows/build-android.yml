@@ -68,6 +68,26 @@ jobs:
           p.write_text(s[:start] + replacement + s[end:])
           PY
 
+      - name: Disable the on-screen performance counter
+        working-directory: hyperhle
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/gles/perf_overlay.rs")
+          s = p.read_text()
+          old = """    let enabled = (options.performance_overlay_enabled
+        || crate::env_flag_cached!("TOUCHHLE_ONSCREEN_FPS"))
+        && !hidden_by_environment();"""
+          new = """    // This game build ships without the diagnostic FPS/CPU/GPU HUD.
+          // Keep the renderer and game untouched; disable only the overlay.
+          let enabled = false;"""
+          if old not in s:
+              raise SystemExit("Could not find the exact performance-overlay activation block")
+          p.write_text(s.replace(old, new, 1))
+          print("Performance overlay disabled for the game build")
+          PY
+
       - name: Bundle the IPA and auto-launch it when the app icon is tapped
         working-directory: hyperhle
         run: |
