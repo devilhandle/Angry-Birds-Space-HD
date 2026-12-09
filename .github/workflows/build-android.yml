@@ -1,0 +1,185 @@
+name: Build Angry Birds Space HD Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "fix.ipa"
+      - ".github/workflows/build-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: angry-birds-space-hd-android
+  cancel-in-progress: true
+
+env:
+  CFLAGS: -std=gnu17
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout this game repository
+        uses: actions/checkout@v4
+
+      - name: Verify and stage the supplied IPA
+        run: |
+          set -euo pipefail
+          test -s fix.ipa
+          mkdir -p hyperhle/android/app/src/main/assets
+          cp fix.ipa hyperhle/android/app/src/main/assets/fix.ipa
+          sha256sum fix.ipa
+
+      - name: Checkout HyperHLE-Reborn
+        uses: actions/checkout@v4
+        with:
+          repository: KlugKlugTG/HyperHLE-Reborn
+          path: hyperhle
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Stretch the rendered game to the complete landscape display
+        working-directory: hyperhle
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/window/geometry.rs")
+          s = p.read_text()
+          start = s.index("pub(super) fn fit_viewport(")
+          end = s.index("\npub(super) fn gl_viewport", start)
+          replacement = """pub(super) fn fit_viewport(
+              (app_width, app_height): (u32, u32),
+              (screen_width, screen_height): (u32, u32),
+          ) -> (u32, u32, u32, u32) {
+              if app_width == 0 || app_height == 0 || screen_width == 0 || screen_height == 0 {
+                  return (0, 0, 0, 0);
+              }
+              // Full-display mode: map the complete guest frame to the complete
+              // host viewport. This intentionally does not preserve the guest
+              // aspect ratio, so a 4:3 landscape game expands horizontally on
+              // modern wide screens instead of leaving pillarbox bars.
+              (0, 0, screen_width, screen_height)
+          }
+          """
+          p.write_text(s[:start] + replacement + s[end:])
+          PY
+
+      - name: Bundle the IPA and auto-launch it when the app icon is tapped
+        working-directory: hyperhle
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/java/org/touchhle/android/MainActivity.java")
+          s = p.read_text()
+          marker = "        super.onCreate(savedInstanceState);"
+          if "installBundledGameAndAutoLaunch();" not in s:
+              helper = """
+              // Install the bundled Angry Birds IPA into HyperHLE's normal apps
+              // directory and request it before the native picker starts.
+              private void installBundledGameAndAutoLaunch() {
+                  java.io.File base = getExternalFilesDir(null);
+                  if (base == null) throw new IllegalStateException("External files directory unavailable");
+                  java.io.File apps = new java.io.File(base, "HyperHLE_apps");
+                  if (!apps.exists() && !apps.mkdirs()) {
+                      throw new IllegalStateException("Cannot create HyperHLE_apps");
+                  }
+                  java.io.File ipa = new java.io.File(apps, "fix.ipa");
+                  try (java.io.InputStream in = getAssets().open("fix.ipa");
+                       java.io.FileOutputStream out = new java.io.FileOutputStream(ipa)) {
+                      byte[] buffer = new byte[65536];
+                      int count;
+                      while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                      out.getFD().sync();
+                  } catch (java.io.IOException e) {
+                      throw new RuntimeException("Could not install bundled fix.ipa", e);
+                  }
+                  java.io.File request = new java.io.File(base, "HyperHLE_auto_launch.txt");
+                  try (java.io.FileOutputStream out = new java.io.FileOutputStream(request, false)) {
+                      out.write("fix.ipa".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                      out.getFD().sync();
+                  } catch (java.io.IOException e) {
+                      throw new RuntimeException("Could not create auto-launch request", e);
+                  }
+              }
+
+          """
+              s = s.replace("    @Override\n    protected void onCreate(Bundle savedInstanceState) {",
+                            helper + "    @Override\n    protected void onCreate(Bundle savedInstanceState) {", 1)
+              s = s.replace(marker, "        installBundledGameAndAutoLaunch();\n" + marker, 1)
+              p.write_text(s)
+          PY
+
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            build-essential pkg-config libasound2-dev libpulse-dev libsndio-dev \
+            libdbus-1-dev libudev-dev libx11-dev libxext-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libxss-dev libxxf86vm-dev libxkbcommon-dev libwayland-dev \
+            wayland-protocols libgl1-mesa-dev libegl1-mesa-dev unzip p7zip-full
+
+      - name: Install Boost and CMake
+        run: |
+          set -euo pipefail
+          mkdir -p hyperhle/vendor hyperhle/vendor/cmake
+          curl -fL --retry 3 https://archives.boost.io/release/1.81.0/source/boost_1_81_0.tar.gz | tar xz -C hyperhle/vendor
+          mv hyperhle/vendor/boost_1_81_0 hyperhle/vendor/boost
+          curl -fL --retry 3 -o /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
+          tar xzf /tmp/cmake.tar.gz -C /tmp
+          mv /tmp/cmake-3.31.6-linux-x86_64 hyperhle/vendor/cmake
+
+      - name: Install Rust Android target and cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk@3.5.4 --locked
+
+      - name: Install pinned Android NDK
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r25c-linux.zip
+          mkdir -p /tmp/ndk
+          unzip -q /tmp/ndk.zip -d /tmp/ndk
+          mkdir -p "$ANDROID_SDK_ROOT/ndk"
+          ln -s /tmp/ndk/android-ndk-r25c "$ANDROID_SDK_ROOT/ndk/25.2.9519653"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/25.2.9519653" >> "$GITHUB_ENV"
+          echo "CMAKE=$GITHUB_WORKSPACE/hyperhle/vendor/cmake/bin/cmake" >> "$GITHUB_ENV"
+
+      - name: Set up Java 17 and Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download Gradle and regenerate the SDL wrapper
+        working-directory: hyperhle
+        run: |
+          set -euo pipefail
+          curl -fL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          wrapper_project=$(mktemp -d)
+          touch "$wrapper_project/settings.gradle"
+          /tmp/gradle-8.11.1/bin/gradle -p "$wrapper_project" wrapper --gradle-version 7.3 --distribution-type bin --no-daemon
+          cp "$wrapper_project/gradle/wrapper/gradle-wrapper.jar" vendor/SDL/android-project/gradle/wrapper/gradle-wrapper.jar
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > android/local.properties
+
+      - name: Build arm64 Android APK
+        working-directory: hyperhle
+        env:
+          HYPERHLE_ANDROID_ABIS: arm64-v8a
+        run: |
+          set -o pipefail
+          /tmp/gradle-8.11.1/bin/gradle -p android assembleRelease --no-daemon 2>&1 | tee android-build.log
+          cp android/app/build/outputs/apk/release/HyperHLE-Reborn-release.apk "$GITHUB_WORKSPACE/Angry-Birds-Space-HD-64bit.apk"
+          ls -lh "$GITHUB_WORKSPACE/Angry-Birds-Space-HD-64bit.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Angry-Birds-Space-HD-64bit
+          path: Angry-Birds-Space-HD-64bit.apk
+          if-no-files-found: error
+          retention-days: 14
