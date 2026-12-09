@@ -120,17 +120,14 @@ jobs:
             build-essential pkg-config libasound2-dev libpulse-dev libsndio-dev \
             libdbus-1-dev libudev-dev libx11-dev libxext-dev libxcursor-dev libxi-dev \
             libxrandr-dev libxss-dev libxxf86vm-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols libgl1-mesa-dev libegl1-mesa-dev unzip p7zip-full
+            wayland-protocols libgl1-mesa-dev libegl1-mesa-dev unzip p7zip-full cmake
 
       - name: Install Boost and CMake
         run: |
           set -euo pipefail
-          mkdir -p hyperhle/vendor hyperhle/vendor/cmake
+          mkdir -p hyperhle/vendor
           curl -fL --retry 3 https://archives.boost.io/release/1.81.0/source/boost_1_81_0.tar.gz | tar xz -C hyperhle/vendor
           mv hyperhle/vendor/boost_1_81_0 hyperhle/vendor/boost
-          curl -fL --retry 3 -o /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
-          tar xzf /tmp/cmake.tar.gz -C /tmp
-          mv /tmp/cmake-3.31.6-linux-x86_64 hyperhle/vendor/cmake
 
       - name: Install Rust Android target and cargo-ndk
         run: |
@@ -146,7 +143,7 @@ jobs:
           mkdir -p "$ANDROID_SDK_ROOT/ndk"
           ln -s /tmp/ndk/android-ndk-r25c "$ANDROID_SDK_ROOT/ndk/25.2.9519653"
           echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/25.2.9519653" >> "$GITHUB_ENV"
-          echo "CMAKE=$GITHUB_WORKSPACE/hyperhle/vendor/cmake/bin/cmake" >> "$GITHUB_ENV"
+          echo "CMAKE=/usr/bin/cmake" >> "$GITHUB_ENV"
 
       - name: Set up Java 17 and Gradle
         uses: actions/setup-java@v4
