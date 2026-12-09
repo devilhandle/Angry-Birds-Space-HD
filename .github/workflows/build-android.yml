@@ -185,7 +185,15 @@ jobs:
                             copy_library_file(&entry.path(), &target_path)
                         }"""
               updated, count = re.subn(pattern, replacement, s, count=1)
-              if count:
+              # The upstream helper copies to both target/ and target/deps/,
+              # but does not create the deps directory. Create each destination
+              # directory before copying so Android's clean Cargo target works.
+              updated, dir_count = re.subn(
+                  r"(for path in &\[target_path, &deps_path\] \{)",
+                  r"\\1\n        fs::create_dir_all(path).unwrap_or_else(|e| panic!(\"Could not create SDL2 output directory {}: {}\", path.display(), e));",
+                  updated
+              )
+              if count and dir_count >= 2:
                   p.write_text(updated)
                   patched += 1
           if patched == 0:
