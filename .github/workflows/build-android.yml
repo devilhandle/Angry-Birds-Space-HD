@@ -76,16 +76,11 @@ jobs:
           from pathlib import Path
           p = Path("src/gles/perf_overlay.rs")
           s = p.read_text()
-          old = """    let enabled = (options.performance_overlay_enabled
-        || crate::env_flag_cached!("TOUCHHLE_ONSCREEN_FPS"))
-        && !hidden_by_environment();"""
-          new = """    // This game build ships without the diagnostic FPS/CPU/GPU HUD.
-          // Keep the renderer and game untouched; disable only the overlay.
-          let enabled = false;"""
-          if old not in s:
-              raise SystemExit("Could not find the exact performance-overlay activation block")
-          p.write_text(s.replace(old, new, 1))
-          print("Performance overlay disabled for the game build")
+          start = s.index("    let enabled = (options.performance_overlay_enabled")
+          end = s.index("    configure(", start)
+          s = s[:start] + "    // Hide the diagnostic FPS/CPU/GPU overlay in this game build.\\n    let enabled = false;\\n" + s[end:]
+          p.write_text(s)
+          print("Performance overlay disabled")
           PY
 
       - name: Bundle the IPA and auto-launch it when the app icon is tapped
