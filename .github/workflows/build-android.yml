@@ -170,29 +170,28 @@ jobs:
           cargo fetch --locked
           python3 - <<'PY'
           from pathlib import Path
-          import glob
-          candidates = glob.glob(str(Path.home() / ".cargo/git/checkouts/rust-sdl2-*/**/sdl2-sys/build.rs"), recursive=True)
+          import re
+          root = Path.home() / ".cargo" / "git" / "checkouts"
+          candidates = list(root.rglob("sdl2-sys/build.rs"))
           if not candidates:
-              raise SystemExit("Could not locate the pinned touchHLE rust-sdl2 build script")
+              raise SystemExit(f"Could not locate sdl2-sys/build.rs under {root}")
           patched = 0
-          for name in candidates:
-              p = Path(name)
+          for p in candidates:
               s = p.read_text()
-              old = """                        } else if file_type.is_file() {
-                              copy_library_file(&entry.path(), &target_path)
-                          }"""
-              new = """                        } else if file_type.is_file()
-                            && entry.path().extension().is_some_and(|ext| {
-                                ext == "so" || ext == "dylib" || ext == "dll"
-                            }) {
-                              copy_library_file(&entry.path(), &target_path)
-                          }"""
-              if old in s:
-                  p.write_text(s.replace(old, new, 1))
+              pattern = r"else if file_type\.is_file\(\)\s*\{\s*copy_library_file\(&entry\.path\(\), &target_path\)\s*\}"
+              replacement = """else if file_type.is_file()
+                            && matches!(entry.path().extension().and_then(|e| e.to_str()),
+                                Some("so" | "dylib" | "dll")) {
+                            copy_library_file(&entry.path(), &target_path)
+                        }"""
+              updated, count = re.subn(pattern, replacement, s, count=1)
+              if count:
+                  p.write_text(updated)
                   patched += 1
           if patched == 0:
-              raise SystemExit("SDL2 build-script copy loop did not match expected pinned source")
-          print(f"Patched {patched} cached SDL2 build script(s) to skip static archives")
+              snippets = [p.as_posix() for p in candidates]
+              raise SystemExit("No matching SDL2 library-copy loop found: " + ", ".join(snippets))
+          print(f"Patched {patched} SDL2 build script(s): only shared libraries are copied")
           PY
 
       - name: Build arm64 Android APK
