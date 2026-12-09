@@ -26,14 +26,6 @@ jobs:
       - name: Checkout this game repository
         uses: actions/checkout@v4
 
-      - name: Verify and stage the supplied IPA
-        run: |
-          set -euo pipefail
-          test -s fix.ipa
-          mkdir -p hyperhle/android/app/src/main/assets
-          cp fix.ipa hyperhle/android/app/src/main/assets/fix.ipa
-          sha256sum fix.ipa
-
       - name: Checkout HyperHLE-Reborn
         uses: actions/checkout@v4
         with:
@@ -41,6 +33,14 @@ jobs:
           path: hyperhle
           submodules: recursive
           fetch-depth: 0
+
+      - name: Verify and stage the supplied IPA
+        run: |
+          set -euo pipefail
+          test -s fix.ipa
+          mkdir -p hyperhle/android/app/src/main/assets
+          cp fix.ipa hyperhle/android/app/src/main/assets/fix.ipa
+          sha256sum fix.ipa
 
       - name: Stretch the rendered game to the complete landscape display
         working-directory: hyperhle
@@ -50,7 +50,7 @@ jobs:
           p = Path("src/window/geometry.rs")
           s = p.read_text()
           start = s.index("pub(super) fn fit_viewport(")
-          end = s.index("\npub(super) fn gl_viewport", start)
+          end = s.index(chr(10) + "pub(super) fn gl_viewport", start)
           replacement = """pub(super) fn fit_viewport(
               (app_width, app_height): (u32, u32),
               (screen_width, screen_height): (u32, u32),
