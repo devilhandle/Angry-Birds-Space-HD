@@ -78,7 +78,7 @@ jobs:
           s = p.read_text()
           start = s.index("    let enabled = (options.performance_overlay_enabled")
           end = s.index("    configure(", start)
-          s = s[:start] + "    // Hide the diagnostic FPS/CPU/GPU overlay in this game build.\\n    let enabled = false;\\n" + s[end:]
+          s = s[:start] + "    // Hide the diagnostic FPS/CPU/GPU overlay in this game build.\n    let enabled = false;\n" + s[end:]
           p.write_text(s)
           print("Performance overlay disabled")
           PY
