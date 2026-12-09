@@ -163,6 +163,38 @@ jobs:
           cp "$wrapper_project/gradle/wrapper/gradle-wrapper.jar" vendor/SDL/android-project/gradle/wrapper/gradle-wrapper.jar
           echo "sdk.dir=$ANDROID_SDK_ROOT" > android/local.properties
 
+      - name: Prepare the bundled SDL2 Rust build script for Android
+        working-directory: hyperhle
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          python3 - <<'PY'
+          from pathlib import Path
+          import glob
+          candidates = glob.glob(str(Path.home() / ".cargo/git/checkouts/rust-sdl2-*/**/sdl2-sys/build.rs"), recursive=True)
+          if not candidates:
+              raise SystemExit("Could not locate the pinned touchHLE rust-sdl2 build script")
+          patched = 0
+          for name in candidates:
+              p = Path(name)
+              s = p.read_text()
+              old = """                        } else if file_type.is_file() {
+                              copy_library_file(&entry.path(), &target_path)
+                          }"""
+              new = """                        } else if file_type.is_file()
+                            && entry.path().extension().is_some_and(|ext| {
+                                ext == "so" || ext == "dylib" || ext == "dll"
+                            }) {
+                              copy_library_file(&entry.path(), &target_path)
+                          }"""
+              if old in s:
+                  p.write_text(s.replace(old, new, 1))
+                  patched += 1
+          if patched == 0:
+              raise SystemExit("SDL2 build-script copy loop did not match expected pinned source")
+          print(f"Patched {patched} cached SDL2 build script(s) to skip static archives")
+          PY
+
       - name: Build arm64 Android APK
         working-directory: hyperhle
         env:
